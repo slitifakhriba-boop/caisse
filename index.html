@@ -515,11 +515,11 @@ function addToCart(code,qty=1){const p=findProduct(code);if(!p){toast('Code inco
 let view='vente';try{view=localStorage.getItem('spa-view')||'vente'}catch(e){}
 let rafT=0;function schedule(){if(rafT)return;rafT=requestAnimationFrame(()=>{rafT=0;refresh()})}
 const V={};
-function go(v){if(!V[v])v='vente';view=v;try{localStorage.setItem('spa-view',v)}catch(e){}
+function go(v){if(!V[v])v='vente';if(v!=='reglages'&&typeof lookDraft!=='undefined')lookDraft=null;view=v;try{localStorage.setItem('spa-view',v)}catch(e){}
   document.querySelectorAll('#nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.v===v?'page':'false'));
   $('#main').innerHTML='';V[v].build($('#main'));refresh()}
 function refresh(){const c=cfg();$('#shopName').textContent=c.shop;const lg=$('#shopLogo');if(lg){if(c.logo){if(lg.getAttribute('src')!==c.logo)lg.src=c.logo;lg.hidden=false}else lg.hidden=true}
-  refreshSync();
+  refreshSync();applyLook();
   V[view]&&V[view].refresh()}
 setInterval(()=>{const d=new Date();$('#clock').textContent=d.toLocaleDateString('fr-FR',{weekday:'short',day:'2-digit',month:'2-digit'})+' '+hm(d)},1000);
 
@@ -1823,6 +1823,43 @@ V.depenses={build(el){if(!dpMonth)dpMonth=today().slice(0,7);el.innerHTML=`<div 
   const by={};inM.forEach(x=>{const c=dpCatOf(x);by[c]=(by[c]||0)+(+x.amount||0)});const bl=Object.entries(by).sort((a,b)=>b[1]-a[1]);const mx=bl.length?bl[0][1]:1;
   $('#dpB').innerHTML=bl.map(([c,v])=>`<div class="hbar"><span class="nm">${esc(c)}</span><span class="b"><i style="width:${v/mx*100}%"></i></span><span class="mono small">${fmt(v)}</span></div>`).join('')||'<div class="empty">Rien ce mois-ci.</div>'}};
 
+/* ================= APPARENCE (réglable sans mise à jour) ================= */
+/* Les choix sont rangés dans settings/look (synchronisé) et appliqués par une feuille de style générée. */
+const LOOK_DEF={accent:'',top:'',tiles:'multi',tileColor:'#1f6fe5',icon:'#ffffff',font:'barlow',title:'barlow',size:100,shape:'normal'};
+const LOOK_FONTS={barlow:['Barlow (d’origine)','"Barlow",system-ui,sans-serif'],arial:['Arial','Arial,"Helvetica Neue",Helvetica,sans-serif'],verdana:['Verdana (très lisible)','Verdana,Geneva,sans-serif'],trebuchet:['Trebuchet (arrondie)','"Trebuchet MS","Lucida Grande",sans-serif'],segoe:['Système (Windows / téléphone)','system-ui,-apple-system,"Segoe UI",Roboto,sans-serif'],georgia:['Georgia (classique, avec empattements)','Georgia,"Times New Roman",serif']};
+const LOOK_TITLES={barlow:['Barlow Condensed (d’origine)','"Barlow Condensed","Arial Narrow",system-ui,sans-serif'],same:['Même police que le texte',''],impact:['Impact (très grasse)','Impact,"Arial Black",sans-serif'],georgia:['Georgia','Georgia,serif']};
+const LOOK_SHAPES={carre:['Carré',3,4,6],normal:['Arrondi (d’origine)',10,8,18],rond:['Très arrondi',16,14,26]};
+let lookDraft=null;
+const lookCur=()=>Object.assign({},LOOK_DEF,S.settings.look||{});
+function lookHexOk(h){return/^#[0-9a-f]{6}$/i.test(h||'')}
+function lookInk(h){if(!lookHexOk(h))return'#ffffff';const n=parseInt(h.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;const L=(0.2126*r+0.7152*g+0.0722*b)/255;return L>0.62?'#111111':'#ffffff'}
+function lookCss(L){let c='';const sh=LOOK_SHAPES[L.shape]||LOOK_SHAPES.normal;
+  if(lookHexOk(L.accent))c+=`:root,:root[data-theme="dark"]{--accent:${L.accent};--c1:${L.accent};--on-accent:${lookInk(L.accent)};--accent-soft:color-mix(in srgb,${L.accent} 16%,var(--panel))}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:${L.accent};--c1:${L.accent};--on-accent:${lookInk(L.accent)};--accent-soft:color-mix(in srgb,${L.accent} 22%,var(--panel))}}.btn.primary{color:${lookInk(L.accent)}}`;
+  if(lookHexOk(L.top))c+=`:root,:root[data-theme="dark"]{--top:${L.top};--top2:color-mix(in srgb,${L.top} 80%,#ffffff)}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--top:${L.top};--top2:color-mix(in srgb,${L.top} 80%,#ffffff)}}`;
+  if(L.font!=='barlow'&&LOOK_FONTS[L.font])c+=`:root{--body:${LOOK_FONTS[L.font][1]}}`;
+  if(L.title==='same')c+=`:root{--display:var(--body)}`;else if(L.title!=='barlow'&&LOOK_TITLES[L.title])c+=`:root{--display:${LOOK_TITLES[L.title][1]}}`;
+  if(L.shape!=='normal')c+=`:root{--r:${sh[1]}px}.btn,.fk,.qb,.clientbtn,input.f,select.f,textarea.f,.nav button,.tab{border-radius:${sh[2]}px}.catbtn{border-radius:${sh[3]}px}`;
+  if(L.tiles==='one'&&lookHexOk(L.tileColor))c+=`.catbtn:not(.all){--cc:${L.tileColor}!important;color:${lookInk(L.tileColor)}}.catbtn:not(.all) small{color:${lookInk(L.tileColor)}}`;
+  if(lookHexOk(L.icon)&&L.icon.toLowerCase()!=='#ffffff')c+=`.catbtn svg [stroke]:not([stroke="none"]){stroke:${L.icon}}.catbtn svg [fill]:not([fill="none"]){fill:${L.icon}}`;
+  if(+L.size&&+L.size!==100)c+=`body{zoom:${(+L.size)/100}}`;
+  return c}
+function applyLook(L){let st=document.getElementById('lookCss');if(!st){st=document.createElement('style');st.id='lookCss';document.head.appendChild(st)}const css=lookCss(L||lookDraft||lookCur());if(st.textContent!==css)st.textContent=css}
+function lookPanel(){const L=lookDraft||lookCur();const col=(id,v,def)=>`<span class="row" style="gap:6px;flex-wrap:nowrap"><input type="color" id="${id}" value="${lookHexOk(v)?v:def}" style="width:52px;height:36px;padding:0;border:1px solid var(--line);border-radius:8px;background:none">${v!==undefined?`<button class="btn sm ghost" type="button" data-act="lookReset1" data-k="${id}">Défaut</button>`:''}</span>`;
+  const sel=(id,obj,v)=>`<select class="f" id="${id}">${Object.entries(obj).map(([k,x])=>`<option value="${k}" ${v===k?'selected':''}>${esc(Array.isArray(x)?x[0]:x)}</option>`).join('')}</select>`;
+  return`<div class="panel pad" style="display:flex;flex-direction:column;gap:12px" id="lookPanel"><h2>Apparence</h2><p class="small muted" style="margin:0">Changez les couleurs, la police et la forme de la caisse. Le résultat s’affiche tout de suite ; cliquez sur « Enregistrer l’apparence » pour le garder sur tous vos appareils.</p>
+   <div class="fgrid"><label class="fl">Couleur principale (boutons, onglets)${col('lkAccent',L.accent,'#1f6fe5')}</label><label class="fl">Couleur de la barre du haut${col('lkTop',L.top,'#0f1b2d')}</label><label class="fl">Couleur des icônes de catégories${col('lkIcon',L.icon,'#ffffff')}</label></div>
+   <div class="fgrid"><label class="fl">Tuiles de catégories (écran Vente)<select class="f" id="lkTiles"><option value="multi" ${L.tiles!=='one'?'selected':''}>Une couleur par catégorie (d’origine)</option><option value="one" ${L.tiles==='one'?'selected':''}>Toutes de la même couleur</option></select></label><label class="fl" id="lkTileWrap" ${L.tiles==='one'?'':'hidden'}>Couleur des tuiles${col('lkTileColor',L.tileColor,'#1f6fe5')}</label></div>
+   <div class="fgrid"><label class="fl">Police du texte${sel('lkFont',LOOK_FONTS,L.font)}</label><label class="fl">Police des titres${sel('lkTitle',LOOK_TITLES,L.title)}</label></div>
+   <div class="fgrid"><label class="fl">Taille du texte<select class="f" id="lkSize">${[[90,'Petite (90 %)'],[100,'Normale (100 %)'],[110,'Grande (110 %)'],[120,'Très grande (120 %)']].map(([v,l])=>`<option value="${v}" ${+L.size===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="fl">Forme des boutons et des cadres${sel('lkShape',LOOK_SHAPES,L.shape)}</label></div>
+   <div class="row" style="padding:12px;border:1px dashed var(--line);border-radius:var(--r);gap:10px"><span class="small muted">Aperçu :</span><button class="btn primary" type="button">Bouton principal</button><button class="btn" type="button">Bouton</button><span class="chip ok">Étiquette</span><button class="catbtn" type="button" style="--cc:#d97706;min-height:auto;padding:8px 14px;flex-direction:row"><b style="font-size:15px">Freinage</b><svg viewBox="0 0 64 40" style="width:40px;height:26px"><path d="M14 8 C14 30 50 30 50 8" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="32" cy="20" r="4" fill="#fff"/></svg></button></div>
+   <div class="row"><button class="btn primary" type="button" data-act="lookSave">Enregistrer l’apparence</button><button class="btn" type="button" data-act="lookUndo">Annuler les changements</button><span class="spacer"></span><button class="btn danger" type="button" data-act="lookDefault">Revenir au style d’origine</button></div></div>`}
+function bindLook(){const p=$('#lookPanel');if(!p)return;
+  const read=()=>{const L={...(lookDraft||lookCur())};const m={lkAccent:'accent',lkTop:'top',lkIcon:'icon',lkTileColor:'tileColor'};
+    Object.entries(m).forEach(([id,k])=>{const el=$('#'+id);if(el&&el.dataset.touched)L[k]=el.value});
+    L.tiles=$('#lkTiles').value;L.font=$('#lkFont').value;L.title=$('#lkTitle').value;L.size=+$('#lkSize').value;L.shape=$('#lkShape').value;return L};
+  p.querySelectorAll('input[type=color]').forEach(el=>el.addEventListener('input',()=>{el.dataset.touched='1';lookDraft=read();applyLook()}));
+  p.querySelectorAll('select').forEach(el=>el.addEventListener('change',()=>{lookDraft=read();$('#lkTileWrap').hidden=lookDraft.tiles!=='one';applyLook()}))}
+
 /* ================= VUE RÉGLAGES ================= */
 V.reglages={build(el){const c=cfg();el.innerHTML=`<div class="view" style="max-width:900px"><h1>Réglages</h1>
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Boutique</h2><div class="fgrid"><label class="fl">Nom de la boutique<input class="f" id="sShop" value="${esc(c.shop)}"></label><label class="fl">Activité (sous le nom)<input class="f" id="sTag" value="${esc(c.tagline)}"></label></div><div class="fgrid"><label class="fl">Adresse<input class="f" id="sAddr" value="${esc(c.address)}"></label><label class="fl">Téléphone<input class="f" id="sPhone" value="${esc(c.phone)}"></label></div><label class="fl">Message en bas du ticket<input class="f" id="sFoot" value="${esc(c.footer)}"></label>
@@ -1831,11 +1868,12 @@ V.reglages={build(el){const c=cfg();el.innerHTML=`<div class="view" style="max-w
    <div class="fgrid"><label class="fl">Matricule fiscal<input class="f mono" id="sMf" value="${esc(c.mf)}" placeholder="0000000/X/A/M/000"></label><label class="fl">Registre de commerce<input class="f mono" id="sRc" value="${esc(c.rc)}"></label><label class="fl">Taux de TVA (%)<input class="f mono" id="sTva" inputmode="decimal" value="${c.tva}"></label><label class="fl">Timbre fiscal (DT)<input class="f mono" id="sTimbre" inputmode="decimal" value="${String(c.timbre).replace('.',',')}"></label></div>
    <label class="fl">Mentions en bas de facture (RIB, conditions…)<input class="f" id="sInvM" value="${esc(c.invMention)}"></label><div class="row"><button class="btn primary" data-act="saveSettings">Enregistrer les réglages</button></div></div>
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Fidélité & stock</h2><div class="fgrid"><label class="fl">Points par DT payé<input class="f mono" id="sPts" inputmode="decimal" value="${c.ptsPerDT}"></label><label class="fl">Points pour une récompense<input class="f mono" id="sThr" inputmode="decimal" value="${c.threshold}"></label><label class="fl">Remise de la récompense (%)<input class="f mono" id="sPct" inputmode="decimal" value="${c.rewardPct}"></label><label class="fl">Alerte stock bas (≤)<input class="f mono" id="sLow" inputmode="decimal" value="${c.lowStock}"></label></div><div class="row"><button class="btn primary" data-act="saveSettings">Enregistrer les réglages</button></div></div>
+  ${lookPanel()}
   ${waSettingsPanel()}
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Zones de l'atelier</h2><div class="tbl-wrap"><table><thead><tr><th>Code</th><th>Zone</th><th>Catégories rangées ici</th></tr></thead><tbody>${Object.entries(ZONE_NAMES).map(([z,n])=>`<tr><td class="mono">${z}</td><td>${esc(n)}</td><td class="small">${Object.entries(ZONES).filter(([,v])=>v===z).map(([k])=>catLabel(k)).join(', ')||(z.startsWith('Z-STOCK')?'Vélos (statut des fiches atelier)':'—')}</td></tr>`).join('')}</tbody></table></div></div>
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Synchronisation</h2><div id="syncInfo">${syncInfoHTML()}</div><div class="row"><button class="btn primary" data-act="syncNow">Synchroniser maintenant</button><button class="btn" data-act="loginOpen">${session?'Changer de compte / nom d\'appareil':'Se connecter'}</button>${session?'<button class="btn danger" data-act="logout">Se déconnecter</button>':''}</div></div>
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Sauvegarde</h2><p class="small muted" style="margin:0" id="saveInfo"></p><div class="row"><button class="btn" data-act="backup">Télécharger une sauvegarde (JSON)</button><button class="btn" data-act="csvSales">Exporter les ventes (CSV)</button><label class="btn">Restaurer une sauvegarde<input type="file" id="restoreIn" accept=".json,application/json" hidden></label></div></div></div>`;
-  $('#restoreIn').addEventListener('change',restoreFile);bindLogo()},
+  $('#restoreIn').addEventListener('change',restoreFile);bindLogo();bindLook()},
  refresh(){const i=$('#saveInfo');if(!i)return;i.textContent='Les données sont enregistrées sur cet appareil (elles restent disponibles sans internet) et copiées sur votre compte Supabase pour les autres appareils. Une sauvegarde est aussi téléchargée à chaque clôture. '+`Contenu : ${Object.keys(S.products).length} articles, ${Object.keys(S.clients).length} clients, ${Object.keys(S.tickets).length} tickets, ${Object.keys(S.devis).length} fiches atelier.`}};
 async function restoreFile(e){const f=e.target.files[0];if(!f)return;let data;try{data=JSON.parse(await f.text())}catch(err){return toast('Fichier illisible : ce n\'est pas une sauvegarde JSON')}
   if(!data||!data.products)return toast('Ce fichier ne contient pas de sauvegarde de caisse');
@@ -1984,6 +2022,10 @@ Object.assign(A,{plTab:e=>{plTab=e.dataset.t;V.dettes.refresh()},
  plBudEdit:e=>plBudEdit(+e.dataset.i),plBudOk:e=>plBudOk(+e.dataset.i),plBudDel:e=>{const B=[...(plCfg().budget||[])];B.splice(+e.dataset.i,1);plSet('cfg',{budget:B});closeModal()}});
 Object.assign(A,{dpMon:e=>{const d=new Date(dpMonth+'-15T12:00:00');d.setMonth(d.getMonth()+ +e.dataset.d);dpMonth=iso(d).slice(0,7);V.depenses.refresh()},
  dpCsv:()=>download('depenses-'+today()+'.csv',csv([['Date','Dépense','Catégorie','Montant'],...Object.values(S.expenses).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[frD(x.date),x.label,dpCatOf(x),fmt(x.amount)])]),'text/csv')});
+Object.assign(A,{lookSave:()=>{const L={...(lookDraft||lookCur())};put('settings','look',L);lookDraft=null;applyLook();toast('Apparence enregistrée')},
+ lookUndo:()=>{lookDraft=null;applyLook();go('reglages');toast('Changements annulés')},
+ lookDefault:()=>ask('Revenir aux couleurs, à la police et à la forme d’origine ?','Revenir à l’origine',()=>{put('settings','look',{...LOOK_DEF});lookDraft=null;applyLook();go('reglages')},false),
+ lookReset1:e=>{const k={lkAccent:'accent',lkTop:'top',lkIcon:'icon',lkTileColor:'tileColor'}[e.dataset.k];if(!k)return;lookDraft={...(lookDraft||lookCur()),[k]:LOOK_DEF[k]};applyLook();const p=$('#lookPanel');if(p){p.outerHTML=lookPanel();bindLook()}}});
 /* ---------- démarrage ---------- */
 go(view);
 (async()=>{
