@@ -769,7 +769,7 @@ function saveFiche(silent){readFiche();if(!fd.clientName&&!fd.bikeBrand&&!fd.req
 
 /* ================= VUE ARTICLES ================= */
 let prQ='',prF='tous';
-V.produits={build(el){el.innerHTML=`<div class="view"><div class="row"><h1>Articles & stock</h1><span class="spacer"></span><button class="btn" data-act="csvProducts">Exporter CSV</button><button class="btn" data-act="importInv">📄 Importer une facture</button><button class="btn" data-act="pkList">⚡ Forfaits</button><button class="btn primary" data-act="newProduct">+ Nouvel article</button></div>
+V.produits={build(el){el.innerHTML=`<div class="view"><div class="row"><h1>Articles & stock</h1><span class="spacer"></span><button class="btn" data-act="csvProducts">Exporter CSV</button><button class="btn" data-act="piPick">📥 Importer Excel</button><button class="btn ghost" data-act="piModel" title="Télécharger un modèle de tableau à remplir">Modèle</button><button class="btn" data-act="importInv">📄 Importer une facture</button><button class="btn" data-act="pkList">⚡ Forfaits</button><button class="btn primary" data-act="newProduct">+ Nouvel article</button></div>
   <div class="kpis" id="prK"></div>
   <div class="row"><input class="f" id="prQ" placeholder="Rechercher code, désignation, marque…" style="max-width:340px" value="${esc(prQ)}"><select class="f" id="prF" style="max-width:240px">${[['tous','Tous les articles'],['low','Stock bas ou épuisé'],['noprice','Sans prix de vente'],['produit','Pièces / produits'],['service','Services atelier'],['occasion','Occasion']].map(([k,l])=>`<option value="${k}" ${prF===k?'selected':''}>${l}</option>`).join('')}</select><span class="small muted" id="prCount"></span></div>
   <div class="tbl-wrap" style="max-height:65vh;overflow:auto"><table><thead><tr><th>Code</th><th>Désignation</th><th>Catégorie</th><th>Marque</th><th class="n">Prix achat</th><th class="n">Coef.</th><th class="n">Prix vente</th><th class="n">Marge</th><th class="n">Stock</th><th>Zone</th></tr></thead><tbody id="prT"></tbody></table></div></div>`;
@@ -1873,6 +1873,64 @@ function bindLook(){const p=$('#lookPanel');if(!p)return;
   p.querySelectorAll('input[type=color]').forEach(el=>el.addEventListener('input',()=>{el.dataset.touched='1';lookDraft=read();applyLook()}));
   p.querySelectorAll('select').forEach(el=>el.addEventListener('change',()=>{lookDraft=read();$('#lkTileWrap').hidden=lookDraft.tiles!=='one';applyLook()}))}
 
+/* ================= IMPORT D'ARTICLES DEPUIS EXCEL (.xlsx) OU CSV ================= */
+/* Lecture du .xlsx sans bibliothèque : le fichier est un zip, décompressé avec DecompressionStream. */
+async function xlZip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('zip');const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const files={};const td=new TextDecoder();
+  for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;const meth=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);
+    const name=td.decode(u8.subarray(p+46,p+46+nl));files[name]={meth,csz,off};p+=46+nl+xl+cl}
+  return async name=>{const f=files[name];if(!f)return null;const ln=dv.getUint16(f.off+26,true),lx=dv.getUint16(f.off+28,true);const data=u8.subarray(f.off+30+ln+lx,f.off+30+ln+lx+f.csz);
+    if(f.meth===0)return td.decode(data);const ds=new DecompressionStream('deflate-raw');const out=new Response(new Blob([data]).stream().pipeThrough(ds));return new TextDecoder().decode(await out.arrayBuffer())}}
+async function xlRows(buf){const get=await xlZip(buf);const P=x=>new DOMParser().parseFromString(x,'application/xml');
+  const ssx=await get('xl/sharedStrings.xml');const ss=ssx?[...P(ssx).getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
+  let sheet='xl/worksheets/sheet1.xml';const wb=await get('xl/workbook.xml'),rels=await get('xl/_rels/workbook.xml.rels');
+  if(wb&&rels){const s0=P(wb).getElementsByTagName('sheet')[0];const rid=s0&&(s0.getAttribute('r:id')||s0.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));const r=[...P(rels).getElementsByTagName('Relationship')].find(x=>x.getAttribute('Id')===rid);if(r){const t=r.getAttribute('Target').replace(/^\//,'');sheet=t.startsWith('xl/')?t:'xl/'+t}}
+  const sx=await get(sheet);if(!sx)throw new Error('feuille');const col=ref=>{let n=0;for(const ch of ref.replace(/\d+/g,''))n=n*26+ch.charCodeAt(0)-64;return n-1};
+  return[...P(sx).getElementsByTagName('row')].map(r=>{const out=[];[...r.getElementsByTagName('c')].forEach(c=>{const t=c.getAttribute('t'),v=c.getElementsByTagName('v')[0];let val='';
+    if(t==='s')val=ss[+(v&&v.textContent)]??'';else if(t==='inlineStr')val=[...c.getElementsByTagName('t')].map(x=>x.textContent).join('');else if(t==='b')val=v&&v.textContent==='1'?'oui':'';else val=v?v.textContent:'';
+    out[col(c.getAttribute('r')||'A1')]=val});return out.map(x=>x??'')})}
+function csvRows(txt){txt=txt.replace(/^﻿/,'');const first=txt.split(/\r?\n/)[0]||'';const sep=(first.match(/;/g)||[]).length>=(first.match(/,/g)||[]).length?';':(first.includes('\t')?'\t':',');
+  const rows=[];let row=[],cur='',q=false;for(let i=0;i<txt.length;i++){const ch=txt[i];if(q){if(ch==='"'){if(txt[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}
+    else if(ch==='"')q=true;else if(ch===sep){row.push(cur);cur=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&txt[i+1]==='\n')i++;row.push(cur);rows.push(row);row=[];cur=''}else cur+=ch}
+  if(cur!==''||row.length){row.push(cur);rows.push(row)}return rows}
+const PI_COLS={code:['code','reference','ref','code article','sku'],name:['designation','nom','article','libelle','produit','description','nom article'],type:['type'],cat:['categorie','famille','rayon'],brand:['marque'],
+  cost:['prix achat','prix d achat','achat','cout','prix achat ttc','pa'],coef:['coefficient','coef'],price:['prix vente','prix de vente','prix','pv','prix ttc','prix vente ttc'],stock:['stock','quantite','qte','qty'],zone:['zone','emplacement']};
+function piHeader(rows){for(let r=0;r<Math.min(rows.length,15);r++){const map={};rows[r].forEach((h,i)=>{const k=norm(h).replace(/[^a-z0-9]+/g,' ').trim();for(const [f,al] of Object.entries(PI_COLS))if(map[f]==null&&al.includes(k))map[f]=i});if(map.name!=null)return{row:r,map}}return null}
+function piCat(v,name,type){const k0=norm(String(v||'')).trim();if(k0){const k=CAT_ALIAS[k0]||k0;if(CATMAP[k]&&k!=='sanscat')return k;const c=CATS.find(x=>norm(x.l)===k0||norm(x.l).startsWith(k0)||k0.startsWith(norm(x.l).split(' ')[0]));if(c&&c.k!=='sanscat')return c.k}
+  if(type==='service')return'services';if(type==='occasion')return'occasion';return impGuessCat(name)}
+function piType(v,cat){const k=norm(String(v||''));const t=/service|main d|mdo/.test(k)?'service':/occasion/.test(k)?'occasion':/produit|piece/.test(k)?'produit':'';return typeForCat(cat,t||'produit')}
+let piData=null;
+function piPick(){const inp=document.createElement('input');inp.type='file';inp.accept='.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';inp.onchange=async()=>{const f=inp.files[0];if(!f)return;
+  let rows;try{if(/\.xlsx$/i.test(f.name))rows=await xlRows(await f.arrayBuffer());else if(/\.(csv|txt)$/i.test(f.name))rows=csvRows(await f.text());else return toast('Format non pris en charge : enregistrez le fichier en .xlsx (Excel) ou .csv')}
+  catch(e){console.error(e);return toast(/\.xls$/i.test(f.name)?'Ancien format .xls : dans Excel, faites « Enregistrer sous » → Classeur Excel (.xlsx)':'Fichier illisible')}
+  const h=piHeader(rows);if(!h)return toast('Colonne « Désignation » introuvable dans les 15 premières lignes');piAnalyse(f.name,rows,h)};inp.click()}
+function piAnalyse(fname,rows,h){const m=h.map;const cell=(r,f)=>m[f]==null?'':String(r[m[f]]??'').trim();const byName={};derive().prods.forEach(p=>{byName[norm(p.name).trim()]=p.code});
+  const seen=new Set();const items=[];const num=v=>{if(v==='')return null;const x=pnum(v);return isNaN(x)?NaN:r3(x)};
+  for(let i=h.row+1;i<rows.length;i++){const r=rows[i];const name=cell(r,'name');const code0=safeId(cell(r,'code')).toUpperCase();if(!name&&!code0)continue;
+    const it={line:i+1,name,code:code0,brand:cell(r,'brand'),zone:cell(r,'zone'),cost:num(cell(r,'cost')),coef:num(cell(r,'coef')),price:num(cell(r,'price')),stock:num(cell(r,'stock'))};
+    if(!name){it.err='désignation vide'}else if([it.cost,it.coef,it.price,it.stock].some(x=>Number.isNaN(x)))it.err='nombre illisible';
+    const ex=(code0&&S.products[code0])?code0:(!code0&&byName[norm(name).trim()])||'';it.exists=ex;
+    it.cat=piCat(cell(r,'cat'),name,norm(cell(r,'type')).includes('serv')?'service':'');it.type=piType(cell(r,'type'),it.cat);
+    if(it.price==null&&it.cost!=null)it.price=r3(it.cost*(it.coef||cfg().defCoef||1.4));
+    const key=ex||code0||norm(name);if(!it.err&&seen.has(key))it.err='en double dans le fichier';seen.add(key);items.push(it)}
+  piData={fname,items,upd:true};piModal()}
+function piModal(){const I=piData.items;const nNew=I.filter(x=>!x.err&&!x.exists).length,nUpd=I.filter(x=>!x.err&&x.exists).length,nErr=I.filter(x=>x.err).length;const go=nNew+(piData.upd?nUpd:0);
+  openModal(head('Importer des articles',esc(piData.fname)+' · '+I.length+' ligne(s)')+`<div class="sh-b">
+   <div class="kpis"><div class="kpi hl"><span class="k">Nouveaux articles</span><span class="v">${nNew}</span></div><div class="kpi"><span class="k">Déjà dans la caisse</span><span class="v">${nUpd}</span><span class="s">même code ou même désignation</span></div><div class="kpi"><span class="k">Lignes ignorées</span><span class="v" style="color:${nErr?'var(--bad)':''}">${nErr}</span></div></div>
+   <label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" id="piUpd" ${piData.upd?'checked':''} style="width:18px;height:18px"><span>Mettre à jour les articles déjà présents (seules les cases remplies dans le fichier remplacent les valeurs actuelles)</span></label>
+   <div class="tbl-wrap" style="max-height:46vh;overflow:auto"><table><thead><tr><th>Ligne</th><th>Statut</th><th>Code</th><th>Désignation</th><th>Catégorie</th><th class="n">Achat</th><th class="n">Vente</th><th class="n">Stock</th></tr></thead><tbody>${I.slice(0,400).map(x=>`<tr><td class="mono small">${x.line}</td><td>${x.err?`<span class="chip bad">${esc(x.err)}</span>`:x.exists?`<span class="chip warn">${piData.upd?'Mise à jour':'Ignoré'}</span>`:'<span class="chip ok">Nouveau</span>'}</td><td class="mono">${esc(x.exists||x.code||'auto')}</td><td>${esc(x.name)}</td><td>${esc(catName(x.cat))}</td><td class="n">${x.cost!=null&&!Number.isNaN(x.cost)?fmt(x.cost):''}</td><td class="n">${x.price!=null&&!Number.isNaN(x.price)?fmt(x.price):''}</td><td class="n">${x.stock!=null&&!Number.isNaN(x.stock)?String(x.stock).replace('.',','):''}</td></tr>`).join('')}</tbody></table></div>
+   ${I.length>400?`<p class="small muted" style="margin:0">Aperçu des 400 premières lignes ; toutes seront importées.</p>`:''}
+   <p class="small muted" style="margin:0">Une sauvegarde complète de la caisse est téléchargée juste avant l’import, par sécurité.</p></div>
+   <div class="sh-f"><button class="btn" data-act="close">Annuler</button><button class="btn primary" data-act="piGo" ${go?'':'disabled'}>Importer ${go} article(s)</button></div>`,true);
+  $('#piUpd').addEventListener('change',e=>{piData.upd=e.target.checked;piModal()})}
+function piGo(){if(!piData)return;A.backup();const now=Date.now();let nNew=0,nUpd=0;
+  for(const x of piData.items){if(x.err)continue;
+    if(x.exists){if(!piData.upd)continue;const p=S.products[x.exists];if(!p)continue;const o={...p,name:x.name||p.name,updated:now};
+      if(x.brand)o.brand=x.brand;if(x.cost!=null)o.cost=x.cost;if(x.coef!=null)o.coef=x.coef;if(x.price!=null)o.price=x.price;if(x.stock!=null){o.stock=x.stock;o.stockTs=now}
+      if(x.cat&&x.cat!==catsOf(p)){o.cat=x.cat;o.catv=2;o.type=typeForCat(x.cat,p.type||x.type);o.zone=ZONES[x.cat]||o.zone||''}if(x.zone)o.zone=x.zone;put('products',p.code,o);nUpd++}
+    else{const code=x.code&&!S.products[x.code]?x.code:nextProductCode(x.type);put('products',code,{code,name:x.name,type:x.type,cat:x.cat,catv:2,brand:x.brand||'',cost:x.cost,coef:x.coef,price:x.price||0,stock:x.stock,stockTs:now,zone:x.zone||ZONES[x.cat]||'',...(OCC_CATS.includes(x.cat)?{inDate:today()}:{}),updated:now});nNew++}}
+  piData=null;closeModal();toast(`Import terminé : ${nNew} nouvel(s) article(s), ${nUpd} mis à jour`)}
+
 /* ================= VUE RÉGLAGES ================= */
 V.reglages={build(el){const c=cfg();el.innerHTML=`<div class="view" style="max-width:900px"><h1>Réglages</h1>
   <div class="panel pad" style="display:flex;flex-direction:column;gap:12px"><h2>Boutique</h2><div class="fgrid"><label class="fl">Nom de la boutique<input class="f" id="sShop" value="${esc(c.shop)}"></label><label class="fl">Activité (sous le nom)<input class="f" id="sTag" value="${esc(c.tagline)}"></label></div><div class="fgrid"><label class="fl">Adresse<input class="f" id="sAddr" value="${esc(c.address)}"></label><label class="fl">Téléphone<input class="f" id="sPhone" value="${esc(c.phone)}"></label></div><label class="fl">Message en bas du ticket<input class="f" id="sFoot" value="${esc(c.footer)}"></label>
@@ -2039,6 +2097,7 @@ Object.assign(A,{lookSave:()=>{const L={...(lookDraft||lookCur())};put('settings
  lookUndo:()=>{lookDraft=null;applyLook();go('reglages');toast('Changements annulés')},
  lookDefault:()=>ask('Revenir aux couleurs, à la police et à la forme d’origine ?','Revenir à l’origine',()=>{put('settings','look',{...LOOK_DEF});lookDraft=null;applyLook();go('reglages')},false),
  lookReset1:e=>{const k={lkAccent:'accent',lkTop:'top',lkIcon:'icon',lkTileColor:'tileColor'}[e.dataset.k];if(!k)return;lookDraft={...(lookDraft||lookCur()),[k]:LOOK_DEF[k]};applyLook();const p=$('#lookPanel');if(p){p.outerHTML=lookPanel();bindLook()}}});
+Object.assign(A,{piPick:()=>piPick(),piGo:()=>piGo(),piModel:()=>download('modele-articles.csv',csv([['Code','Désignation','Type','Catégorie','Marque','Prix achat','Coefficient','Prix vente','Stock','Zone'],['','Chambre à air 26 pouces','Pièce / produit','Pneumatique','Michelin','6,500','1,6','12','10',''],['','Réglage freins','Service atelier','Services atelier','','','','15','','']]),'text/csv')});
 /* ---------- démarrage ---------- */
 go(view);
 (async()=>{
